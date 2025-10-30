@@ -1,3 +1,8 @@
+// Implemented from the source code available in "SWITCH program documentation Interim report, 8 Mar. 1969 - 8 Mar. 1970" https://ntrs.nasa.gov/citations/19700026774
+// An earlier version with more details of the algorithm is available in "Rapid optimization of multiple-burn rocket flights" https://ntrs.nasa.gov/citations/19700038816
+// The original OPGUID paper is "Rapid Computation of Optimal Trajectorlest" https://doi.org/10.1147/rd.114.0373
+// The constraints for various orbital injections are available from "Real-Time Optimal Guidance" https://doi.org/10.1109/TAC.1967.1098718
+
 local evt is 1.0e-8.
 
 local function iterate {
