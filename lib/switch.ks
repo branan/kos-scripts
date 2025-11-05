@@ -49,7 +49,8 @@ local function iterate {
         local state is lex(
             "mass", maneuver:mass,
             "stage", 0,
-            "fuel", list()
+            "fuel", list(),
+            "massflow_delta", list()
         ).
 
         for stg in maneuver:stages {
@@ -132,6 +133,8 @@ local function iterate {
                     set z[i+3][leg6] to -cbmu * qf[i].
                 }
                 if leg <> 0 {
+                    // Update massflow delta
+                    state:massflow_delta:add(maneuver:stages[state:stage]:massflow - 0.0).
                     // Calculation of switching condition and corresponding partial
                     set e[leg5][l7] to ump - um.
                     for j in range(leg5+1) {
@@ -177,6 +180,11 @@ local function iterate {
                 set xf to list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
                 set qf to list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
             }
+
+            if leg <> 0 {
+                state:massflow_delta:add(0.0 - maneuver:stages[state:stage]:massflow).
+            }
+
             // burn
             // Called to propagate burn arcs
             // x0(q0) - state(costate) at start of burn
@@ -225,7 +233,7 @@ local function iterate {
             print xf.
             print qf.
             print "mass: " + state:mass.
-            local foo is 5 / 0.0.
+            //local foo is 5 / 0.0.
             set x0 to xf.
             set q0 to qf.
             set xf to list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
@@ -306,27 +314,33 @@ local function rkg031 {
     set tn to t0.
     until false {
         if abs(h) > abs(tf-tn) {
+            print "Clamping timestep to remaining burn time".
             set h to tf - tn.
         }
         if abs(h) > hmax {
+            print "Clamping timestep to hmax".
             set h to min(max(h, -hmax),hmax).
         }
         local stage_burn_time is state:fuel[state:stage] / maneuver:stages[state:stage]:massflow.
         local do_stage is false.
         if abs(h) > stage_burn_time {
+            print "Clamping time step to remaining stage fuel".
             set h to min(max(h, -stage_burn_time), stage_burn_time).
             set do_stage to true.
         }
         print h.
         local ho3 is h/3.0.
-        rkstep(yn, ydn, tn, y3h, yd3h, h, no, state, maneuver, leg).
-        rkstep(yn, ydn, tn, ym, ydm, ho3, false, state, maneuver, leg).
-        rkstep(ym, ydm, tn+ho3, ym, ydm, ho3, false, state, maneuver, leg).
-        rkstep(ym, ydm, tn+ho3*2.0, ym, ydm, ho3, false, state, maneuver, leg).
-
         set burned to maneuver:stages[state:stage]:massflow * h.
+        rkstep(yn, ydn, tn, y3h, yd3h, h, no, state, maneuver, leg, burn).
+        rkstep(yn, ydn, tn, ym, ydm, ho3, false, state, maneuver, leg, burn).
+        set state:mass to state:mass - burned / 3.0.
+        rkstep(ym, ydm, tn+ho3, ym, ydm, ho3, false, state, maneuver, leg, burn).
+        set state:mass to state:mass - burned / 3.0.
+        rkstep(ym, ydm, tn+ho3*2.0, ym, ydm, ho3, false, state, maneuver, leg, burn).
+        set state:mass to state:mass - burned / 3.0.
+
         set state["fuel"][state:stage] to state:fuel[state:stage] - burned.
-        set state:mass to state:mass - burned.
+        //set state:mass to state:mass - burned.
         if do_stage {
             set state:mass to state:mass - maneuver:stages[state:stage]:drymass.
             set state:stage to state:stage + 1.
@@ -339,6 +353,7 @@ local function rkg031 {
         local ev2min is 1.0e-13*(ydm[0][0]*ydm[0][0] + ydm[1][0]*ydm[1][0] + ydm[2][0]*ydm[2][0]).
         local evl2 is max(evt*((h/(tf-t0)) ^ 2.0), ev2min).
         local r_ is (eyd[0]*eyd[0] + eyd[1]*eyd[1] + eyd[2]*eyd[2])/evl2.
+        // Update state, costate, and partials
         for i in range(6) {
             set yn[i][0] to ym[i][0] + ey[i].
             set ydn[i][0] to ydm[i][0] + eyd[i].
@@ -363,13 +378,13 @@ local function rkg031 {
         set h to h / (r_ ^ 0.125).
     }
     // Calculation of partial of xf and qf with respect to final time (tf)
-    yddrhs(yn, yd3h, 1.0, 0.0, state, maneuver, leg, false).
+    yddrhs(yn, yd3h, 1.0, 0.0, state, maneuver, leg, burn, false).
     local l6 is num_legs+5.
     for i in range(3) {
         set z[i][l6] to ydn[i][0].
         set z[i+3][l6] to yd3h[i][0].
-        set z[i+6][l6] to ydn[i][0].
-        set z[i+9][l6] to yd3h[i][0].
+        set z[i+6][l6] to ydn[i+3][0].
+        set z[i+9][l6] to yd3h[i+3][0].
     }
     for i in range(3) {
         set xf[i] to yn[i][0].
@@ -384,10 +399,11 @@ local function rkg031 {
             set z[i+9][j1] to ydn[i+3][j].
         }
     }
+    //set state:mass to state:mass - maneuver:stages[state:stage]:massflow * (burn:end - burn:start).
 }
 
 local function rkstep {
-    parameter yn, ydn, tn, yn1, ydn1, h, n, state, maneuver, leg.
+    parameter yn, ydn, tn, yn1, ydn1, h, n, state, maneuver, leg, burn.
     local h2 is h / 2.0.
     local jmax is 1.
     if n {
@@ -397,19 +413,19 @@ local function rkstep {
     local d2 is build_matrix(6, jmax).
     local d3 is build_matrix(6, jmax).
     local y is build_matrix(6, jmax).
-    yddrhs(yn, d1, h, 0.0, state, maneuver, leg, n).
+    yddrhs(yn, d1, h, 0.0, state, maneuver, leg, burn, n).
     for j in range(jmax) {
         for i in range(6) {
             set y[i][j] to yn[i][j] + h2*(ydn[i][j] + 0.25*d1[i][j]).
         }
     }
-    yddrhs(y, d2, h, h2, state, maneuver, leg, n).
+    yddrhs(y, d2, h, h2, state, maneuver, leg, burn, n).
     for j in range(jmax) {
         for i in range(6) {
             set y[i][j] to yn[i][j] + h*(ydn[i][j] + 0.5*d2[i][j]).
         }
     }
-    yddrhs(y, d3, h, h, state, maneuver, leg, n).
+    yddrhs(y, d3, h, h, state, maneuver, leg, burn, n).
     for j in range(jmax) {
         for i in range(6) {
             set yn1[i][j] to yn[i][j] + h*(ydn[i][j] + (d1[i][j] + 2.0*d2[i][j])/6.0).
@@ -419,13 +435,14 @@ local function rkstep {
 }
 
 local function yddrhs {
-    parameter y, ydd, h, t, state, maneuver, leg, n.
+    parameter y, ydd, h, t, state, maneuver, leg, burn, n.
     local leg7 is leg+7.
     local uk is maneuver:mu.
 
     local r_ is list(y[0][0], y[1][0], y[2][0]).
     local u is list(y[3][0], y[4][0], y[5][0]).
     local am1 is state:mass - t * maneuver:stages[state:stage]:massflow.
+    //local am1 is state:mass - (t - burn:start) * maneuver:stages[state:stage]:massflow.
     local r2 is 1.0 / (r_[0]*r_[0] + r_[1]*r_[1] + r_[2]*r_[2]).
     local u2 is 1.0 / (u[0]*u[0] + u[1]*u[1] + u[2]*u[2]).
     local um is sqrt(u2).
@@ -477,7 +494,7 @@ local function yddrhs {
     if leg <> 0 {
         local prddm is beta / am1.
         for j in range(7, leg7) {
-            local rddmb is prddm*(0.0 - maneuver:stages[state:stage]:massflow).
+            local rddmb is prddm*(state:massflow_delta[j-7]).
             for i in range(3) {
                 set ydd[i][j] to ydd[i][j] + rddmb*u[i].
             }
