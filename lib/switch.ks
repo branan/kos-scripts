@@ -98,6 +98,7 @@ local function iterate {
                     set start to maneuver:initial_coast.
                 }
                 local end is burn:start.
+                print "Coasting from " + start + " to " + end.
                 local t is end - start.
                 // phi(i,j) partial of state at end of coast with respect to state at start of coast
                 // dphi(i,j) partial of costate at end of coast with respect to state at start of coast
@@ -224,6 +225,7 @@ local function iterate {
             print xf.
             print qf.
             print "mass: " + state:mass.
+            local foo is 5 / 0.0.
             set x0 to xf.
             set q0 to qf.
             set xf to list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
@@ -296,7 +298,7 @@ local function rkg031 {
             set yn[i][j] to z[i][j1].
             set yn[i+3][j] to z[i+6][j1].
             set ydn[i][j] to z[i+3][j1].
-            set ydn[i+3][j] to z[i+9][j].
+            set ydn[i+3][j] to z[i+9][j1].
         }
     }
     set tf to burn:end.
@@ -315,6 +317,7 @@ local function rkg031 {
             set h to min(max(h, -stage_burn_time), stage_burn_time).
             set do_stage to true.
         }
+        print h.
         local ho3 is h/3.0.
         rkstep(yn, ydn, tn, y3h, yd3h, h, no, state, maneuver, leg).
         rkstep(yn, ydn, tn, ym, ydm, ho3, false, state, maneuver, leg).
@@ -357,7 +360,7 @@ local function rkg031 {
         if r_ < 0.04 {
             set r_ to 0.04.
         }
-        //set h to h / (r_ ^ 0.125).
+        set h to h / (r_ ^ 0.125).
     }
     // Calculation of partial of xf and qf with respect to final time (tf)
     yddrhs(yn, yd3h, 1.0, 0.0, state, maneuver, leg, false).
@@ -463,7 +466,7 @@ local function yddrhs {
     }
     // perform the matrix multiplication b*w to get wdd
     for i in range(6) {
-        for j in range(leg7) {
+        for j in range(1, leg7) {
             local sum is 0.0.
             for k in range(6) {
                 set sum to sum + b[i][k]*y[k][j].
@@ -474,7 +477,7 @@ local function yddrhs {
     if leg <> 0 {
         local prddm is beta / am1.
         for j in range(7, leg7) {
-            local rddmb is prddm*(0.0 - maneuver:stages[state:stage]:thrust).
+            local rddmb is prddm*(0.0 - maneuver:stages[state:stage]:massflow).
             for i in range(3) {
                 set ydd[i][j] to ydd[i][j] + rddmb*u[i].
             }
@@ -487,7 +490,7 @@ local function coast {
     local jump is false.
     local rm0 is sqrt(x0[0]*x0[0] + x0[1]*x0[1] + x0[2]*x0[2]).
     local drm0 is (x0[0]*q0[0] + x0[1]*q0[1] + x0[2]*q0[2])/rm0.
-    local sig0 is x0[0]*x0[3] + x0[1]*x0[4] + x0[2]*q0[5].
+    local sig0 is x0[0]*x0[3] + x0[1]*x0[4] + x0[2]*x0[5].
     local dsig0 is x0[3]*q0[0] + x0[4]*q0[1] + x0[5]*q0[2] + x0[0]*q0[3] + x0[1]*q0[4] + x0[2]*q0[5].
     local alpha is x0[3]*x0[3] + x0[4]*x0[4] + x0[5]*x0[5] - 2.0 * uk / rm0.
     local h0 is list(
@@ -546,7 +549,7 @@ local function coast {
     local ds5 is s4*dpsy+(psy*psy*psy/6.0 + (2.0*psy - 2.5*s1 + 0.5*psy*20)/alpha)*dapa2.
     local u is s2*ft + uk*(psy*s4 - 3.0*s5).
     local du is ds2*ft + uk*(dpsy*s4 + psy*ds4 - 3.0*ds5).
-    local drm is 20*drm0 + ds0*rm0 + s1*dsig0 + ds1*sig0 + uk*ds2.
+    local drm is s0*drm0 + ds0*rm0 + s1*dsig0 + ds1*sig0 + uk*ds2.
     local df is (-uk*ds2 - fm1*drm0)/rm0.
     local dg is -uk*ds3.
     local dgd is (-uk*ds2 - gdm1*drm)/rm.
@@ -557,7 +560,7 @@ local function coast {
         set xf[i] to x0[i]*f + x0[i+3]*g.
         set xf[i+3] to x0[i]*fd + x0[i+3]*gd.
         set qf[i] to x0[i]*df + x0[i+3]*dg + q0[i]*f + q0[i+3]*g.
-        set qf[i+3] to x0[i]*dfd + x0[i+3]*dgd + q0[i]*fd + q0[i+3]*gd..
+        set qf[i+3] to x0[i]*dfd + x0[i+3]*dgd + q0[i]*fd + q0[i+3]*gd.
     }
 
     if no = false {
@@ -713,29 +716,29 @@ local function amult {
 
 local function test_switch {
     local maneuver is lex(
-            "mass", 12644651.0,
-                    "mu", 398601.5,
-                    "hmax", 100.0,
-                    "itmax", 10,
-                    "r0", V(4551.3085900, 4719.8398400, 25.0576324),
-                    "v0", V(5.5990610, -5.4170895, -0.0118389),
-                    "u0", V(0.4601788, -0.8868545, 0.0415273),
-                    "du0", V(-0.0004394, -0.0010504, -0.0004081),
-                    "burns", list(
-                    lex("start", 2047.6868, "end", 2302.8677),
-                            lex("start", 21032.055, "end", 21150.852)
-                    ),
-                    "initial_coast", 934.0,
-                    "stages", list(
-                    lex(
-                            "thrust", 92986.438,
-                                    "massflow", 22384.406,
-                                    "fuel", 10000000.0,
-                                    "dry_mass", 0.0,
-                                    "reusable", true
-                            )
-                    )
-            ).
+        "mass", 12644651.0,
+        "mu", 398601.5,
+        "hmax", 100.0,
+        "itmax", 10,
+        "r0", V(4551.3085900, 4719.8398400, 25.0576324),
+        "v0", V(5.5990610, -5.4170895, -0.0118389),
+        "u0", V(0.4601788, -0.8868545, 0.0415273),
+        "du0", V(-0.0004394, -0.0010504, -0.0004081),
+        "burns", list(
+            lex("start", 2047.6868, "end", 2302.8677),
+            lex("start", 21032.055, "end", 21150.852)
+        ),
+        "initial_coast", 934.0,
+        "stages", list(
+            lex(
+               "thrust", 92986.438,
+               "massflow", 22384.406,
+               "fuel", 10000000.0,
+               "dry_mass", 0.0,
+               "reusable", true
+            )
+        )
+    ).
     iterate(maneuver, true).
     print maneuver:u0.
     print maneuver:du0.
