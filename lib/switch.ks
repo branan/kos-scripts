@@ -39,8 +39,10 @@ local function iterate {
     local r0 is maneuver:r0.
     local v0 is maneuver:v0.
     local q01 is list(u0:x, u0:y, u0:z, du0:x, du0:y, du0:z).
+    local it is 0.
 
-    for iter in RANGE(maneuver:itmax) {
+    until false {
+        set it to it + 1.
         local q0 is list(u0:x, u0:y, u0:z, du0:x, du0:y, du0:z).
         local x0 is list(r0:x, r0:y, r0:z, v0:x, v0:y, v0:z).
         local xf is list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
@@ -99,7 +101,6 @@ local function iterate {
                     set start to maneuver:initial_coast.
                 }
                 local end is burn:start.
-                print "Coasting from " + start + " to " + end.
                 local t is end - start.
                 // phi(i,j) partial of state at end of coast with respect to state at start of coast
                 // dphi(i,j) partial of costate at end of coast with respect to state at start of coast
@@ -239,22 +240,28 @@ local function iterate {
             set xf to list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
             set qf to list(0.0, 0.0, 0.0, 0.0, 0.0, 0.0).
         }
-        break.
-        // bveval(xf, qf, z, c, e, dc).
-        // When we have convergeence, break
+        local dc is list().
+        for i in range(0, 12) {
+            dc:add(0.0).
+        }
+        // TODO: Select bv evaluation function based on our required orbital parameters
+        bveval_5(x0, q0, z, maneuver:c, e, dc, leg-1, uk).
         for i in range(6) {
             local i6 is i+6.
             set e[i][l7] to dc[i].
-            set dc[i+6] to e[i+7][l7].
+            set dc[i+6] to e[i+6][l7].
             set e[leg6][i] to q01[i].
         }
         if no  {
             // called to solve simultaneous equations and determine new initial
             // costate and switching times. Q01- initial costate
-            // adjust(q01, e, z, du, dudt, legmax, atp).
+            local locked is adjust(q01, e, z, num_legs, maneuver).
+            print "Updated costate: " + q01.
+            print "Updated burns: " + maneuver:burns.
+            local foo is 5 / 0.0.
 
-            if du <0.0001 or dudt < 0.001 {
-                set no to true.
+            if locked or it > maneuver:itmax {
+                set no to false.
             }
         } else {
             break.
@@ -314,21 +321,17 @@ local function rkg031 {
     set tn to t0.
     until false {
         if abs(h) > abs(tf-tn) {
-            print "Clamping timestep to remaining burn time".
             set h to tf - tn.
         }
         if abs(h) > hmax {
-            print "Clamping timestep to hmax".
             set h to min(max(h, -hmax),hmax).
         }
         local stage_burn_time is state:fuel[state:stage] / maneuver:stages[state:stage]:massflow.
         local do_stage is false.
         if abs(h) > stage_burn_time {
-            print "Clamping time step to remaining stage fuel".
             set h to min(max(h, -stage_burn_time), stage_burn_time).
             set do_stage to true.
         }
-        print h.
         local ho3 is h/3.0.
         set burned to maneuver:stages[state:stage]:massflow * h.
         rkstep(yn, ydn, tn, y3h, yd3h, h, no, state, maneuver, leg, burn).
@@ -541,9 +544,6 @@ local function coast {
             set jump to true.
         }
     }
-    print psy.
-    print alpha.
-    print ft.
     local fm1 is -uk * s2 / rm0.
     local f is 1.0 + fm1.
     local fd is -uk * s1 / (rm * rm0).
@@ -731,6 +731,147 @@ local function amult {
     }
 }
 
+local function adjust {
+    parameter q0, e, z, num_legs, maneuver.
+
+    local l7 is num_legs+6.
+    local du is sqrt(e[0][l7]*e[0][l7] + e[1][l7]*e[1][l7] + e[2][l7]*e[2][l7]).
+    local dud is sqrt(e[3][l7]*e[3][l7] + e[4][l7]*e[4][l7] + e[5][l7]*e[5][l7]).
+
+    local start_t is 0.0.
+    if maneuver:initial_coast <> false {
+        set start_t to maneuver:initial_coast.
+    } else {
+        set start_t to maneuver:burns[0]:start.
+    }
+    local end_t is maneuver:burns[maneuver:burns:length-1]:end.
+    local dudt is dud*(end_t - start_t).
+    local a is list().
+    for i in range(num_legs+2) {
+        a:add(0.0).
+    }
+    set a[0] to 0.2/du.
+    set a[1] to 0.0003/dud.
+    set a[2] to 1.0.
+    if maneuver:initial_coast:istype("Boolean") {
+        set a[2] to 0.5 * (maneuver:burns[0]:end - maneuver:burns[0]:start) / abs(e[6][l7]).
+    }
+    local ck is min(1.0, min(a[0], min(a[1], a[2]))).
+    // calculation of bound(ck) on changes allowed in initial costate and switching times
+    for i in range(1, num_legs) {
+        local i2 is i+2.
+        local leg_start is 0.0.
+        local leg_end is 0.0.
+        if maneuver:initial_coast <> false {
+            set leg_start to floor((i-1)/2).
+            set leg_end to floor(i/2).
+        } else {
+            set leg_start to floor((i)/2).
+            set leg_end to floor((i+1)/2).
+        }
+        local t is 0.0.
+        if leg_start <> leg_end {
+            set t to maneuver:burns[leg_end]:start - maneuver:burns[leg_start]:end.
+        } else {
+            set t to maneuver:burns[leg_end]:end - maneuver:burns[leg_end]:start.
+        }
+        set a[i2] to (0.5 * t) / abs(e[i+6][l7] - e[i+5][l7]).
+        set ck to min(ck, a[i+2]).
+    }
+    local i is 0.
+    for burn in maneuver:burns {
+        if i <> 0 or maneuver:initial_coast <> false {
+            set burn:start to burn:start + ck * e[i+6][l7].
+            set q0[i] to q0[i] + ck * e[i][l7].
+            set i to i + 1.
+        }
+        set burn:end to burn:end + ck * e[i+6][l7].
+        set q0[i] to q0[i] + ck * e[i][l7].
+        set i to i + 1.
+    }
+    local um is sqrt(q0[0]*q0[0] + q0[1]*q0[1] + q0[2]*q0[2]).
+    for i in range(6) {
+        set q0[i] to q0[i] / um.
+    }
+    return du < 0.0001 or dudt < 0.001.
+}
+
+local function bveval_5 {
+    parameter xf, qf, z, c, e, dc, leg, uk.
+    local leg6 is leg+6.
+    local r_ is list(xf[0], xf[1], xf[2]).
+    local v_ is list(xf[3], xf[4], xf[5]).
+    local r2 is r_[0]*r_[0] + r_[1]*r_[1] + r_[2]*r_[2].
+    local g is build_matrix(7, 6).
+    set g[0][1] to v_[2].
+    set g[0][2] to -v_[1].
+    set g[1][2] to v_[0].
+    set g[0][4] to -r_[2].
+    set g[0][5] to r_[1].
+    set g[1][5] to -r_[0].
+    local rm is sqrt(r2).
+    local r3 is rm*r2.
+    local c1 is -1.0 / rm + (v_[0]*v_[0] + v_[1]*v_[1] + v_[2]*v_[2])/uk.
+    local c2 is -(r_[0]*v_[0] + r_[1]*v_[1] + r_[2]*v_[2])/uk.
+    for i in range(3) {
+        for j in range(3) {
+            if i > j {
+                set g[i][j] to -g[j][i].
+                set g[i][j+3] to -g[j][i+3].
+            }
+            set g[i+3][j] to r_[i]*r_[j]/r3 - v_[i]*v_[j]/uk.
+            set g[i+3][j+3] to (r_[i]*v_[j]*2.0 - v_[i]*r_[j])/uk.
+        }
+        set g[i][i] to 0.0.
+        set g[i][i+3] to 0.0.
+        set g[i+3][i] to g[i+3][i] + c1.
+        set g[i+3][i+3] to g[i+3][i+3] + c2.
+    }
+    for i in range(3) {
+        set dc[i] to 0.0.
+        for j in range(3) {
+            set dc[i] to dc[i] + g[i][j]*r_[j].
+        }
+    }
+    for i in range(2) {
+        local sum is 0.0.
+        for j in range(3) {
+            set sum to sum + g[i][j]*dc[j].
+        }
+        set dc[i+3] to c[i+3] + r_[i]/rm + sum/uk.
+    }
+    for i in range(3) {
+        set dc[i] to c[i] - dc[i].
+    }
+    for i in range(5) {
+        for j in range(leg6+1) {
+            set e[i][j] to 0.0.
+            for k in range(6) {
+                set e[i][j] to e[i][j] + g[i][k] * z[k][j].
+            }
+        }
+    }
+    local rs is xf[0]*qf[0] + xf[1]*qf[1] + xf[2]*qf[2].
+    local c3 is -uk/r3.
+    local c4 is -3.0*c3*rs/r2.
+    set dc[5] to xf[3]*qf[3]+xf[4]*qf[4]+xf[5]*qf[5]-c3*rs.
+    local dummy is list().
+    for i in range(12) {
+        dummy:add(0.0).
+    }
+    for i in range(3) {
+        set dummy[i] to -c3*qf[i]-c4*xf[i].
+        set dummy[i+3] to qf[i+3].
+        set dummy[i+6] to -c3*xf[i].
+        set dummy[i+9] to xf[i+3].
+    }
+    for j in range(leg6+1) {
+        for k in range(12) {
+            set e[5][j] to -dummy[k]*z[k][j] + e[5][j].
+        }
+    }
+}
+
 local function test_switch {
     local maneuver is lex(
         "mass", 12644651.0,
@@ -741,6 +882,10 @@ local function test_switch {
         "v0", V(5.5990610, -5.4170895, -0.0118389),
         "u0", V(0.4601788, -0.8868545, 0.0415273),
         "du0", V(-0.0004394, -0.0010504, -0.0004081),
+        "c", list(
+            0.65248406e+5, 0.62230797e+5, -0.93156688e+5,
+            0.0, 0.0
+        ),
         "burns", list(
             lex("start", 2047.6868, "end", 2302.8677),
             lex("start", 21032.055, "end", 21150.852)
@@ -757,8 +902,6 @@ local function test_switch {
         )
     ).
     iterate(maneuver, true).
-    print maneuver:u0.
-    print maneuver:du0.
 }
 
 test_switch().
